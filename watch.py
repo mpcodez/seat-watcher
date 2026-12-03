@@ -2,8 +2,9 @@ import os, re, time, requests
 from bs4 import BeautifulSoup
 
 COURSE, PROF, TERM = "CMSC330", "Anwar", "202701"
-TOPIC = os.environ.get("NTFY_TOPIC", "")
-DRY_RUN = not TOPIC                      # no topic set = just print, don't notify
+TG_TOKEN = os.environ.get("TG_TOKEN", "")
+TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "")
+DRY_RUN = not (TG_TOKEN and TG_CHAT_ID)
 RUN_SECONDS = int(os.environ.get("RUN_SECONDS", "0"))   # 0 = run forever
 START = time.time()
 URL = f"https://app.testudo.umd.edu/soc/{TERM}/CMSC/{COURSE}"
@@ -27,7 +28,11 @@ def notify(msg):
     if DRY_RUN:
         print("WOULD NOTIFY:", msg, flush=True)
     else:
-        requests.post(f"https://ntfy.sh/{TOPIC}", data=msg, headers={"Priority": "urgent"})
+        requests.post(
+            f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+            data={"chat_id": TG_CHAT_ID, "text": msg},
+            timeout=15,
+        )
 
 notified = set()
 fails = 0
