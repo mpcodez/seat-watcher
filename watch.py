@@ -43,7 +43,7 @@ while not RUN_SECONDS or time.time() - START < RUN_SECONDS:
         if not res:
             print("WARNING: parsed 0 sections, Testudo markup may have changed", flush=True)
         for sid, (n, disc) in res.items():
-            if n > 0 and sid not in notified:
+            if n >= 0 and sid not in notified:
                 notify(f"{COURSE}-{sid} (Mamat) has {n} open seat(s)! Discussion: {disc}. Go to Testudo NOW")
                 notified.add(sid)
             elif n == 0:
