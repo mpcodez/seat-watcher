@@ -1,11 +1,14 @@
 name: seat-watcher
 on:
   schedule:
-    - cron: "0 */5 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
 concurrency:
   group: seat-watcher
   cancel-in-progress: false
+permissions:
+  contents: read
+  actions: write
 jobs:
   watch:
     runs-on: ubuntu-latest
@@ -21,3 +24,8 @@ jobs:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           RUN_SECONDS: "20400"
+      - name: Start the next run
+        if: ${{ !cancelled() }}
+        run: gh workflow run watch.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
