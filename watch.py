@@ -1,68 +1,151 @@
+
 import os, re, time, requests
 from bs4 import BeautifulSoup
 
-COURSE, PROF, TERM = "CMSC330", "Anwar", "202701"
+TERM = "202701"
+
+TARGETS = [
+    {
+        "course": "CMSC330",
+        "subject": "CMSC",
+        "prof": "Anwar",
+        "sections": None,  # Monitor all Anwar sections
+        "label": "Anwar Mamat",
+    },
+    {
+        "course": "MATH401",
+        "subject": "MATH",
+        "prof": "Tamas Darvas",
+        "sections": {"0313"},  # Only 11 AM discussion section
+        "label": "Tamas Darvas (11 AM discussion)",
+    },
+]
+
 TG_TOKEN = os.environ.get("TG_TOKEN", "")
 TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "")
 DRY_RUN = not (TG_TOKEN and TG_CHAT_ID)
-RUN_SECONDS = int(os.environ.get("RUN_SECONDS", "0"))   # 0 = run forever
+
+RUN_SECONDS = int(os.environ.get("RUN_SECONDS", "0"))
 START = time.time()
-URL = f"https://app.testudo.umd.edu/soc/{TERM}/CMSC/{COURSE}"
+
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 
-def check():
-    soup = BeautifulSoup(requests.get(URL, timeout=15, headers=HEADERS).text, "html.parser")
+
+def check(target):
+    course = target["course"]
+    subject = target["subject"]
+
+    url = f"https://app.testudo.umd.edu/soc/{TERM}/{subject}/{course}"
+
+    response = requests.get(url, timeout=15, headers=HEADERS)
+    response.raise_for_status()
+
+    soup = BeautifulSoup(response.text, "html.parser")
     out = {}
+
     for sec in soup.select(".section"):
         text = sec.get_text(" ", strip=True)
-        if PROF.lower() not in text.lower():
+
+        if target["prof"].lower() not in text.lower():
             continue
-        sid = sec.select_one(".section-id").get_text(strip=True)
+
+        sid_element = sec.select_one(".section-id")
+        if not sid_element:
+            continue
+
+        sid = sid_element.get_text(strip=True)
+
+        # Restrict to specified sections, if provided
+        if target["sections"] and sid not in target["sections"]:
+            continue
+
         m = re.search(r"Open:\s*(\d+)", text)
-        d = re.search(r"(F\s+\d+:\d+\w+\s*-\s*\d+:\d+\w+)", text)
+
+        d = re.search(
+            r"(F\s+\d+:\d+\w+\s*-\s*\d+:\d+\w+)",
+            text
+        )
+
         if m:
-            out[sid] = (int(m.group(1)), d.group(1) if d else "")
+            out[sid] = (
+                int(m.group(1)),
+                d.group(1) if d else ""
+            )
+
     return out
+
 
 def notify(msg, silent=False):
     if DRY_RUN:
         print("WOULD NOTIFY:", msg, flush=True)
         return
+
     r = requests.post(
         f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
-        data={"chat_id": TG_CHAT_ID, "text": msg, "disable_notification": silent},
+        data={
+            "chat_id": TG_CHAT_ID,
+            "text": msg,
+            "disable_notification": silent,
+        },
         timeout=15,
     )
-    r.raise_for_status()   # a failed send raises, so the alert retries next loop
 
+    r.raise_for_status()
+
+
+# Track notifications independently for each course/section
 notified = set()
 fails = 0
 
-# Heartbeat: silent message each time a run starts
-try:
-    notify("Watcher run started", silent=True)
-except Exception as e:
-    print("heartbeat failed:", e, flush=True)
 
 while not RUN_SECONDS or time.time() - START < RUN_SECONDS:
     try:
-        res = check()
+        for target in TARGETS:
+            course = target["course"]
+            label = target["label"]
+
+            res = check(target)
+
+            if not res:
+                print(
+                    f"WARNING: No matching sections parsed for {course}",
+                    flush=True
+                )
+
+            for sid, (n, disc) in res.items():
+                key = (course, sid)
+
+                if n > 0 and key not in notified:
+                    msg = (
+                        f"{course}-{sid} ({label}) has {n} open seat(s)! "
+                        f"Discussion: {disc}. Go to Testudo NOW!"
+                    )
+
+                    notify(msg)
+                    notified.add(key)
+
+                elif n == 0:
+                    notified.discard(key)
+
+            print(
+                time.strftime("%H:%M:%S"),
+                course,
+                {k: v[0] for k, v in res.items()},
+                flush=True
+            )
+
         fails = 0
-        if not res:
-            print("WARNING: parsed 0 sections, Testudo markup may have changed", flush=True)
-        for sid, (n, disc) in res.items():
-            if n > 0 and sid not in notified:
-                notify(f"{COURSE}-{sid} (Mamat) has {n} open seat(s)! Discussion: {disc}. Go to Testudo NOW")
-                notified.add(sid)   # only reached if notify succeeded
-            elif n == 0:
-                notified.discard(sid)
-        print(time.strftime("%H:%M:%S"), {k: v[0] for k, v in res.items()}, flush=True)
+
     except Exception as e:
         fails += 1
         print("error:", e, flush=True)
+
         if fails == 10:
             try:
-                notify("Seat watcher has failed 10 times in a row, check it")
+                notify(
+                    "Seat watcher has failed 10 times in a row. Check it!"
+                )
             except Exception as e2:
                 print("failure alert also failed:", e2, flush=True)
+
     time.sleep(60)
